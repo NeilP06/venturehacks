@@ -26,7 +26,10 @@ export function buildingToProperty(bldg, index) {
   const roof = analysis.primary_roof || {}
   const condition = roof.condition || 'unknown'
 
-  const scoreMap = { good: 15, fair: 50, poor: 75, damaged: 95, unknown: 30 }
+  // Use the real damage_score from Moondream (0-100), fall back to condition-based estimate
+  const fallbackScore = { good: 15, fair: 45, poor: 70, damaged: 90, unknown: 30 }
+  const damageScore = roof.damage_score ?? fallbackScore[condition] ?? 30
+
   const recMap = { good: 'unlikely', fair: 'possible', poor: 'strong', damaged: 'strong', unknown: 'possible' }
 
   const damageLabels = {
@@ -52,7 +55,7 @@ export function buildingToProperty(bldg, index) {
     zip: '',
     lat: bldg.lat,
     lng: bldg.lon,
-    damageScore: scoreMap[condition] ?? 30,
+    damageScore,
     claimType: roof.material?.replace(/_/g, ' ') || 'unknown',
     claimRec: recMap[condition] || 'possible',
     aiSummary: roof.description || analysis.overall_assessment || 'Analysis pending',
@@ -63,5 +66,8 @@ export function buildingToProperty(bldg, index) {
     roofCondition: condition,
     roofsDetected: analysis.roofs_detected || 0,
     confidence: roof.confidence || 0,
+    // Segmentation data for roof outline overlay
+    segmentPath: analysis.segment_path || null,
+    segmentBbox: analysis.segment_bbox || null,
   }
 }

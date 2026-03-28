@@ -108,8 +108,8 @@ def get_buildings(
             filename=true,
             hive_partitioning=1
         )
-        WHERE bbox.xmin BETWEEN {min_lon} AND {max_lon}
-          AND bbox.ymin BETWEEN {min_lat} AND {max_lat}
+        WHERE bbox.xmin > {min_lon} AND bbox.xmax < {max_lon}
+          AND bbox.ymin > {min_lat} AND bbox.ymax < {max_lat}
           AND subtype NOT IN (
               'commercial', 'industrial', 'retail', 'office',
               'warehouse', 'garage', 'shed', 'barn', 'greenhouse',

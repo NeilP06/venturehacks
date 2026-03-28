@@ -13,6 +13,30 @@ import { stormEvents, scanProperties, buildZipStorm } from '@/lib/mockData'
 import { scanLocation, buildingToProperty } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
+// Renders a satellite image with the Moondream SVG segment path overlaid
+function RoofOverlay({ src, segmentPath, className = '', style = {} }) {
+  if (!src) return null
+  return (
+    <div className={`relative overflow-hidden ${className}`} style={style}>
+      <img src={src} alt="satellite" className="w-full h-full object-cover" />
+      {segmentPath && (
+        <svg
+          viewBox="0 0 1 1"
+          preserveAspectRatio="none"
+          className="absolute inset-0 w-full h-full pointer-events-none"
+        >
+          <path
+            d={segmentPath}
+            fill="rgba(251, 191, 36, 0.30)"
+            stroke="rgba(251, 191, 36, 0.85)"
+            strokeWidth="0.003"
+          />
+        </svg>
+      )}
+    </div>
+  )
+}
+
 const SCAN_STAGES = [
   { label: 'Locating buildings', duration: 4000 },
   { label: 'Pulling satellite imagery', duration: 6000 },
@@ -128,10 +152,10 @@ function PropertyRow({ prop, isAdded, onAdd, onClick }) {
     >
       <td className="py-2.5 pl-4 pr-2">
         {prop.roofImage ? (
-          <img
+          <RoofOverlay
             src={prop.roofImage}
-            alt="roof"
-            className="h-9 w-14 rounded object-cover border border-border group-hover:border-zinc-500 transition-colors"
+            segmentPath={prop.segmentPath}
+            className="h-9 w-14 rounded border border-border group-hover:border-zinc-500 transition-colors"
           />
         ) : (
           <div className="h-9 w-14 rounded bg-secondary border border-border flex items-center justify-center">
@@ -455,15 +479,19 @@ export default function ScanResults({ routeItems, setRouteItems, territory = [],
                 <SheetContent>
                   {selectedProp.fullImage && (
                     <div className="relative w-full">
-                      <img
+                      <RoofOverlay
                         src={selectedProp.fullImage}
-                        alt="Satellite view"
-                        className="w-full object-cover"
-                        style={{ maxHeight: 260 }}
+                        segmentPath={selectedProp.segmentPath}
+                        style={{ maxHeight: 300 }}
                       />
                       <div className="absolute top-2 left-2 rounded bg-black/70 px-2 py-0.5">
                         <span className="text-[10px] text-zinc-400 font-['IBM_Plex_Mono'] uppercase tracking-widest">Satellite</span>
                       </div>
+                      {selectedProp.segmentPath && (
+                        <div className="absolute top-2 right-2 rounded bg-amber-500/80 px-2 py-0.5">
+                          <span className="text-[10px] text-black font-['IBM_Plex_Mono'] uppercase tracking-widest font-medium">Roof Outline</span>
+                        </div>
+                      )}
                     </div>
                   )}
 
