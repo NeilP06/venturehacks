@@ -2,13 +2,14 @@
 roof_analyzer.py — Analyze satellite imagery for roof condition using Moondream VLM.
 
 Uses the Moondream cloud API (api.moondream.ai) to:
-  - detect: find roof bounding boxes
-  - segment: generate SVG path outline of the primary roof
+  - detect: find all roof bounding boxes
+  - segment: crop each roof, segment it, remap path to full-image coordinates
   - query: assess condition with a numeric damage score (0-100)
 """
 
 import os
 import json
+import re
 import logging
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -22,6 +23,8 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 MOONDREAM_API_KEY = os.getenv("MOONDREAM_API_KEY")
+
+MAX_SEGMENTS = 6
 
 SCORE_QUESTION = """\
 Examine the roof closest to the center of this satellite image.
@@ -55,19 +58,16 @@ def _load_image(image_path: str) -> Image.Image:
 
 
 def _parse_json_answer(text: str) -> Optional[Dict]:
-    """Best-effort extraction of JSON from a VLM answer string."""
     text = text.strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[1] if "\n" in text else text[3:]
     if text.endswith("```"):
         text = text.rsplit("```", 1)[0]
     text = text.strip()
-
     try:
         return json.loads(text)
     except json.JSONDecodeError:
         pass
-
     start = text.find("{")
     end = text.rfind("}")
     if start != -1 and end != -1 and end > start:
@@ -75,7 +75,6 @@ def _parse_json_answer(text: str) -> Optional[Dict]:
             return json.loads(text[start:end + 1])
         except json.JSONDecodeError:
             pass
-
     return None
 
 
@@ -85,13 +84,60 @@ def _bbox_to_dict(b) -> Dict:
     return {"x_min": b.x_min, "y_min": b.y_min, "x_max": b.x_max, "y_max": b.y_max}
 
 
+def _remap_svg_path(svg_path: str, x_min: float, y_min: float, x_max: float, y_max: float) -> str:
+    """
+    Remap an SVG path from crop-local [0,1] coordinates to full-image [0,1] coordinates.
+
+    The crop corresponds to the region (x_min,y_min)-(x_max,y_max) of the full image.
+    Each x coordinate becomes x_min + x * (x_max - x_min), likewise for y.
+    """
+    bw = x_max - x_min
+    bh = y_max - y_min
+
+    tokens = re.split(r'([MmCcLlZzSsQqTtAaHhVv,])', svg_path)
+    result = []
+    is_x = True
+    last_cmd = ""
+
+    for tok in tokens:
+        tok = tok.strip()
+        if not tok:
+            continue
+        if tok in "MmCcLlZzSsQqTtAaHhVv":
+            result.append(tok)
+            last_cmd = tok.upper()
+            is_x = True
+            continue
+        if tok == ",":
+            result.append(",")
+            continue
+        try:
+            val = float(tok)
+            if last_cmd == "Z":
+                result.append(tok)
+            elif last_cmd == "H":
+                val = x_min + val * bw
+            elif last_cmd == "V":
+                val = y_min + val * bh
+            elif is_x:
+                val = x_min + val * bw
+            else:
+                val = y_min + val * bh
+            is_x = not is_x
+            result.append(f"{val:.4f}")
+        except ValueError:
+            result.append(tok)
+
+    return "".join(result)
+
+
 def analyze_roof(image_path: str, api_key: Optional[str] = None) -> Dict:
     """
     Analyze a satellite image for roof condition using Moondream.
 
     Steps:
       1. Detect all roofs (bounding boxes)
-      2. Segment the primary roof (SVG path outline)
+      2. For each roof: crop to its bbox, segment the crop, remap path to full-image coords
       3. Query for damage score (0-100), condition, material, indicators
       4. Get overall scene assessment
     """
@@ -105,28 +151,58 @@ def analyze_roof(image_path: str, api_key: Optional[str] = None) -> Dict:
 
     try:
         img = _load_image(image_path)
-        logger.info("Analyzing roof in %s via Moondream...", image_path)
+        w, h = img.size
+        logger.info("Analyzing roof in %s (%dx%d) via Moondream...", image_path, w, h)
 
-        # Step 1: Detect roofs
+        # Step 1: Detect all roofs
         detect_result = client.detect(img, object="roof")
         roofs = detect_result.get("objects", [])
+        roof_boxes = [_bbox_to_dict(r) for r in roofs]
         logger.info("  Detected %d roofs", len(roofs))
 
-        roof_boxes = [_bbox_to_dict(r) for r in roofs]
+        # Step 2: Segment each roof by cropping then remapping
+        segments = []
+        to_segment = roof_boxes[:MAX_SEGMENTS]
+        logger.info("  Segmenting %d roofs (crop → segment → remap)...", len(to_segment))
 
-        # Step 2: Segment the primary roof
-        segment_path = None
-        segment_bbox = None
-        try:
-            logger.info("  Segmenting primary roof...")
-            seg = client.segment(img, object="roof")
-            segment_path = seg.get("path") if isinstance(seg, dict) else getattr(seg, "path", None)
-            seg_bbox = seg.get("bbox") if isinstance(seg, dict) else getattr(seg, "bbox", None)
-            if seg_bbox:
-                segment_bbox = _bbox_to_dict(seg_bbox)
-            logger.info("  Segment path: %d chars", len(segment_path) if segment_path else 0)
-        except Exception as e:
-            logger.warning("  Segmentation failed: %s", e)
+        for i, box in enumerate(to_segment):
+            try:
+                # Crop image to this roof's bbox
+                left = int(box["x_min"] * w)
+                top = int(box["y_min"] * h)
+                right = int(box["x_max"] * w)
+                bottom = int(box["y_max"] * h)
+                # Add small padding to avoid cutting edges
+                pad = max(int(0.01 * w), 5)
+                left = max(0, left - pad)
+                top = max(0, top - pad)
+                right = min(w, right + pad)
+                bottom = min(h, bottom + pad)
+
+                crop = img.crop((left, top, right, bottom))
+
+                # Segment the cropped image
+                seg = client.segment(crop, object="roof")
+                raw_path = seg.get("path") if isinstance(seg, dict) else getattr(seg, "path", None)
+
+                if raw_path:
+                    # Remap from crop-local [0,1] to full-image [0,1]
+                    full_path = _remap_svg_path(
+                        raw_path,
+                        left / w, top / h,
+                        right / w, bottom / h,
+                    )
+                    segments.append({
+                        "path": full_path,
+                        "bbox": box,
+                    })
+                    logger.info("    Roof %d/%d segmented (%d chars)",
+                                i + 1, len(to_segment), len(full_path))
+                else:
+                    logger.warning("    Roof %d/%d returned no path", i + 1, len(to_segment))
+
+            except Exception as e:
+                logger.warning("    Roof %d/%d segment failed: %s", i + 1, len(to_segment), e)
 
         # Step 3: Query for damage score + condition
         logger.info("  Querying damage score...")
@@ -144,7 +220,6 @@ def analyze_roof(image_path: str, api_key: Optional[str] = None) -> Dict:
                 "description": answer_text[:300],
             }
 
-        # Ensure damage_score is present
         if "damage_score" not in primary_roof:
             cond = primary_roof.get("condition", "unknown")
             primary_roof["damage_score"] = {
@@ -161,15 +236,14 @@ def analyze_roof(image_path: str, api_key: Optional[str] = None) -> Dict:
             "image": Path(image_path).name,
             "roofs_detected": len(roofs),
             "roof_boxes": roof_boxes,
-            "segment_path": segment_path,
-            "segment_bbox": segment_bbox,
+            "segments": segments,
             "primary_roof": primary_roof,
             "overall_assessment": overall_assessment,
         }
 
         logger.info(
-            "  Done — score=%s, condition=%s",
-            primary_roof.get("damage_score"), primary_roof.get("condition"),
+            "  Done — %d segments, score=%s, condition=%s",
+            len(segments), primary_roof.get("damage_score"), primary_roof.get("condition"),
         )
         return result
 
@@ -179,5 +253,4 @@ def analyze_roof(image_path: str, api_key: Optional[str] = None) -> Dict:
 
 
 def analyze_roof_batch(image_paths: List[str], api_key: Optional[str] = None) -> List[Dict]:
-    """Analyze multiple images sequentially. Returns list of analysis dicts."""
     return [analyze_roof(path, api_key=api_key) for path in image_paths]

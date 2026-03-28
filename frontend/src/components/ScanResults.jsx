@@ -13,27 +13,52 @@ import { stormEvents, scanProperties, buildZipStorm } from '@/lib/mockData'
 import { scanLocation, buildingToProperty } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
-// Renders a satellite image with the Moondream SVG segment path overlaid
-function RoofOverlay({ src, segmentPath, className = '', style = {} }) {
+// Color palette for distinct roof overlays
+const SEGMENT_COLORS = [
+  { fill: 'rgba(251, 191, 36, 0.25)', stroke: 'rgba(251, 191, 36, 0.85)' },
+  { fill: 'rgba(56, 189, 248, 0.25)', stroke: 'rgba(56, 189, 248, 0.85)' },
+  { fill: 'rgba(167, 139, 250, 0.25)', stroke: 'rgba(167, 139, 250, 0.85)' },
+  { fill: 'rgba(52, 211, 153, 0.25)', stroke: 'rgba(52, 211, 153, 0.85)' },
+  { fill: 'rgba(251, 113, 133, 0.25)', stroke: 'rgba(251, 113, 133, 0.85)' },
+  { fill: 'rgba(251, 146, 60, 0.25)',  stroke: 'rgba(251, 146, 60, 0.85)' },
+]
+
+// Renders satellite image + segment overlays inside a single SVG element.
+// Both the image and the paths live in the same 0-1 coordinate space,
+// so there is zero alignment drift from CSS object-fit / preserveAspectRatio.
+function RoofOverlay({ src, segments = [], className = '', large = false }) {
   if (!src) return null
+
+  // Thumbnail: just show the image, segments are too small to see
+  if (!large) {
+    return (
+      <div className={`overflow-hidden ${className}`}>
+        <img src={src} alt="satellite" className="w-full h-full object-cover" />
+      </div>
+    )
+  }
+
+  // Detail view: render image + paths inside one SVG so coordinates match exactly
   return (
-    <div className={`relative overflow-hidden ${className}`} style={style}>
-      <img src={src} alt="satellite" className="w-full h-full object-cover" />
-      {segmentPath && (
-        <svg
-          viewBox="0 0 1 1"
-          preserveAspectRatio="none"
-          className="absolute inset-0 w-full h-full pointer-events-none"
-        >
+    <svg
+      viewBox="0 0 1 1"
+      className={className}
+      style={{ aspectRatio: '1 / 1', display: 'block', width: '100%' }}
+    >
+      <image href={src} x="0" y="0" width="1" height="1" preserveAspectRatio="none" />
+      {segments.map((seg, i) =>
+        seg.path ? (
           <path
-            d={segmentPath}
-            fill="rgba(251, 191, 36, 0.30)"
-            stroke="rgba(251, 191, 36, 0.85)"
-            strokeWidth="0.003"
+            key={i}
+            d={seg.path}
+            fill={SEGMENT_COLORS[i % SEGMENT_COLORS.length].fill}
+            stroke={SEGMENT_COLORS[i % SEGMENT_COLORS.length].stroke}
+            strokeWidth="0.002"
+            strokeLinejoin="round"
           />
-        </svg>
+        ) : null
       )}
-    </div>
+    </svg>
   )
 }
 
@@ -154,7 +179,7 @@ function PropertyRow({ prop, isAdded, onAdd, onClick }) {
         {prop.roofImage ? (
           <RoofOverlay
             src={prop.roofImage}
-            segmentPath={prop.segmentPath}
+            segments={prop.segments}
             className="h-9 w-14 rounded border border-border group-hover:border-zinc-500 transition-colors"
           />
         ) : (
@@ -481,15 +506,18 @@ export default function ScanResults({ routeItems, setRouteItems, territory = [],
                     <div className="relative w-full">
                       <RoofOverlay
                         src={selectedProp.fullImage}
-                        segmentPath={selectedProp.segmentPath}
-                        style={{ maxHeight: 300 }}
+                        segments={selectedProp.segments}
+                        className="w-full"
+                        large
                       />
                       <div className="absolute top-2 left-2 rounded bg-black/70 px-2 py-0.5">
                         <span className="text-[10px] text-zinc-400 font-['IBM_Plex_Mono'] uppercase tracking-widest">Satellite</span>
                       </div>
-                      {selectedProp.segmentPath && (
+                      {selectedProp.segments?.length > 0 && (
                         <div className="absolute top-2 right-2 rounded bg-amber-500/80 px-2 py-0.5">
-                          <span className="text-[10px] text-black font-['IBM_Plex_Mono'] uppercase tracking-widest font-medium">Roof Outline</span>
+                          <span className="text-[10px] text-black font-['IBM_Plex_Mono'] uppercase tracking-widest font-medium">
+                            {selectedProp.segments.length} roof{selectedProp.segments.length !== 1 ? 's' : ''} outlined
+                          </span>
                         </div>
                       )}
                     </div>

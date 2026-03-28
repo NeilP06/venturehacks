@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-const STORAGE_KEY = 'chasr_territory'
+const STORAGE_KEY = 'vantage_territory'
 
 const DEFAULTS = [
   { zip: '75034', city: 'Frisco', state: 'TX', lat: 33.1507, lng: -96.8236 },

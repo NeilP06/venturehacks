@@ -66,8 +66,7 @@ export function buildingToProperty(bldg, index) {
     roofCondition: condition,
     roofsDetected: analysis.roofs_detected || 0,
     confidence: roof.confidence || 0,
-    // Segmentation data for roof outline overlay
-    segmentPath: analysis.segment_path || null,
-    segmentBbox: analysis.segment_bbox || null,
+    // Segmentation data — array of { path, bbox } for each detected roof
+    segments: analysis.segments || [],
   }
 }

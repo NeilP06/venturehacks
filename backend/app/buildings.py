@@ -1,39 +1,41 @@
 """
-buildings.py — Query Overture Maps for residential building centroids.
+buildings.py — Find residential building centroids via Overpass API (OpenStreetMap).
 
-Persistent DuckDB connection (extensions loaded once) + result caching
-so repeated queries for the same location are instant.
+Overpass has proper spatial indexing so queries return in 1-2 seconds
+instead of 15-20s from scanning remote S3 parquet files.
+Results are cached in memory.
 """
 
 import logging
 import hashlib
-import json
 from typing import List, Dict, Tuple
 
 import requests
-import duckdb
 
 logger = logging.getLogger(__name__)
 
-OVERTURE_PARQUET_URL = (
-    "s3://overturemaps-us-west-2/release/2026-03-18.0"
-    "/theme=buildings/type=building/*.parquet"
-)
+OVERPASS_ENDPOINTS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+]
 
-# ── Persistent DuckDB connection ────────────────────────────────────
-# Extensions are installed/loaded once at import time, not per query.
-_conn = duckdb.connect()
-_conn.execute("INSTALL spatial; LOAD spatial;")
-_conn.execute("INSTALL httpfs; LOAD httpfs;")
-_conn.execute("SET s3_region='us-west-2';")
-logger.info("DuckDB connection initialized with spatial + httpfs extensions")
+EXCLUDED_BUILDING_TYPES = {
+    "commercial", "industrial", "retail", "office",
+    "warehouse", "garage", "garages", "shed", "barn", "greenhouse",
+    "stadium", "hospital", "school", "university", "college",
+    "church", "government", "military", "transportation",
+    "service", "storage", "parking", "roof", "ruins",
+    "construction", "bridge", "bunker", "train_station",
+    "grandstand", "hangar", "hut", "kiosk", "toilets", "pavilion",
+}
 
 # ── Caches ──────────────────────────────────────────────────────────
-_bbox_cache: Dict[str, Tuple[float, float, float, float]] = {}   # location -> bbox
-_building_cache: Dict[str, List[Dict]] = {}                       # cache_key -> buildings
+_bbox_cache: Dict[str, Tuple[float, float, float, float]] = {}
+_building_cache: Dict[str, List[Dict]] = {}
 
 
-def _building_cache_key(min_lon, min_lat, max_lon, max_lat, limit) -> str:
+def _cache_key(min_lon, min_lat, max_lon, max_lat, limit) -> str:
     raw = f"{min_lon:.6f},{min_lat:.6f},{max_lon:.6f},{max_lat:.6f},{limit}"
     return hashlib.md5(raw.encode()).hexdigest()
 
@@ -50,6 +52,7 @@ def location_to_bbox(
         logger.info("Bbox cache hit for '%s'", location)
         return _bbox_cache[cache_key]
 
+    logger.info("Geocoding '%s' via Nominatim...", location)
     res = requests.get(
         "https://nominatim.openstreetmap.org/search",
         params={"q": location, "format": "json", "countrycodes": "us"},
@@ -70,8 +73,8 @@ def location_to_bbox(
     _bbox_cache[cache_key] = result
 
     logger.info(
-        "Bounding box for '%s': %s,%s -> %s,%s",
-        location, min_lon, min_lat, max_lon, max_lat,
+        "Bounding box for '%s': lon [%.4f, %.4f] lat [%.4f, %.4f]",
+        location, min_lon, max_lon, min_lat, max_lat,
     )
     return result
 
@@ -84,58 +87,90 @@ def get_buildings(
     limit: int = 3,
 ) -> List[Dict]:
     """
-    Query Overture Maps S3 parquet for residential buildings inside a bbox.
-    Results are cached so the same bbox+limit returns instantly on repeat calls.
+    Query Overpass API for residential buildings inside a bbox.
+    Returns in ~1-2 seconds. Results are cached.
     """
-    key = _building_cache_key(min_lon, min_lat, max_lon, max_lat, limit)
+    key = _cache_key(min_lon, min_lat, max_lon, max_lat, limit)
     if key in _building_cache:
         cached = _building_cache[key]
         logger.info("Building cache hit (%d buildings)", len(cached))
         return cached
 
-    logger.info("Querying Overture Maps for buildings (limit %d)...", limit)
+    logger.info("Querying Overpass API for buildings (limit %d)...", limit)
 
-    rows = _conn.execute(
-        f"""
-        SELECT
-            id,
-            ST_X(ST_Centroid(geometry)) AS lon,
-            ST_Y(ST_Centroid(geometry)) AS lat,
-            subtype,
-            ROUND(ST_Area(geometry) * 111320 * 111320, 1) AS area_sqm
-        FROM read_parquet(
-            '{OVERTURE_PARQUET_URL}',
-            filename=true,
-            hive_partitioning=1
-        )
-        WHERE bbox.xmin > {min_lon} AND bbox.xmax < {max_lon}
-          AND bbox.ymin > {min_lat} AND bbox.ymax < {max_lat}
-          AND subtype NOT IN (
-              'commercial', 'industrial', 'retail', 'office',
-              'warehouse', 'garage', 'shed', 'barn', 'greenhouse',
-              'stadium', 'hospital', 'school', 'university',
-              'government', 'religious', 'military', 'transportation',
-              'service', 'storage', 'parking'
-          )
-          AND ST_Area(geometry) * 111320 * 111320 BETWEEN 40 AND 1000
-        LIMIT {limit}
-        """
-    ).fetchall()
+    # If the bbox is too large, clamp to ~0.02° (~2 km) around the center
+    # so we don't overwhelm the Overpass server
+    MAX_SPAN = 0.02
+    center_lon = (min_lon + max_lon) / 2
+    center_lat = (min_lat + max_lat) / 2
+    if (max_lon - min_lon) > MAX_SPAN or (max_lat - min_lat) > MAX_SPAN:
+        half = MAX_SPAN / 2
+        min_lon = center_lon - half
+        max_lon = center_lon + half
+        min_lat = center_lat - half
+        max_lat = center_lat + half
+        logger.info("  Bbox clamped to ~2km around center (%.4f, %.4f)", center_lat, center_lon)
 
-    buildings = [
-        {
-            "id": r[0],
-            "lon": r[1],
-            "lat": r[2],
-            "subtype": r[3],
-            "area_sqm": r[4],
-        }
-        for r in rows
-        if r[1] is not None and r[2] is not None
-    ]
+    # Overpass bbox format: south, west, north, east
+    bbox_str = f"{min_lat},{min_lon},{max_lat},{max_lon}"
+
+    # Only ask for residential-ish buildings in the query itself to reduce payload
+    query = f"""
+[out:json][timeout:10];
+(
+  way["building"~"^(yes|residential|house|detached|semidetached_house|apartments|terrace)$"]({bbox_str});
+);
+out center qt {max(limit * 3, 15)};
+"""
+
+    # Try each endpoint until one works
+    elements = None
+    for endpoint in OVERPASS_ENDPOINTS:
+        try:
+            logger.info("  Trying %s ...", endpoint.split("//")[1].split("/")[0])
+            resp = requests.post(
+                endpoint,
+                data={"data": query},
+                headers={"User-Agent": "Chasr/1.0"},
+                timeout=15,
+            )
+            resp.raise_for_status()
+            elements = resp.json().get("elements", [])
+            break
+        except Exception as e:
+            logger.warning("  Overpass endpoint failed: %s", e)
+
+    if elements is None:
+        raise RuntimeError("All Overpass API endpoints failed")
+
+    logger.info("Overpass returned %d raw buildings, filtering...", len(elements))
+
+    buildings = []
+    for el in elements:
+        center = el.get("center")
+        if not center:
+            continue
+
+        tags = el.get("tags", {})
+        btype = tags.get("building", "yes")
+
+        # Skip non-residential
+        if btype in EXCLUDED_BUILDING_TYPES:
+            continue
+
+        buildings.append({
+            "id": f"osm-{el['id']}",
+            "lon": center["lon"],
+            "lat": center["lat"],
+            "subtype": btype if btype != "yes" else "residential",
+            "area_sqm": None,
+        })
+
+        if len(buildings) >= limit:
+            break
 
     _building_cache[key] = buildings
-    logger.info("Found %d residential buildings (cached)", len(buildings))
+    logger.info("Found %d residential buildings", len(buildings))
     return buildings
 
 

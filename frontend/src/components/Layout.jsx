@@ -73,7 +73,7 @@ export default function Layout({ children, routeCount = 0 }) {
           <div className="flex items-center gap-2">
             <Lightning className="h-4 w-4 text-foreground" weight="fill" />
             <span className="text-sm font-medium tracking-tight text-foreground font-['IBM_Plex_Mono']">
-              CHASR
+              VANTAGE
             </span>
           </div>
           <div className="h-4 w-px bg-border" />
