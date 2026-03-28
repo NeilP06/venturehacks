@@ -1,5 +1,5 @@
 import { cn } from '@/lib/utils'
-import { ChevronDown } from 'lucide-react'
+import { CaretDown } from '@phosphor-icons/react'
 
 export function Select({ value, onValueChange, children, className, ...props }) {
   return (
@@ -14,7 +14,7 @@ export function Select({ value, onValueChange, children, className, ...props }) 
       >
         {children}
       </select>
-      <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+      <CaretDown className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
     </div>
   )
 }

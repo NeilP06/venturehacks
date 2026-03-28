@@ -1,5 +1,5 @@
 import { cn } from '@/lib/utils'
-import { Check } from 'lucide-react'
+import { Check } from '@phosphor-icons/react'
 
 export function Checkbox({ checked, onCheckedChange, id, className, ...props }) {
   return (

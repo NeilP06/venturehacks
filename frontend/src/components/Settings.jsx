@@ -1,55 +1,29 @@
-import { useState, useCallback } from 'react'
-import { MapPin, Plus, X, Save, Map } from 'lucide-react'
+import { useState, useCallback, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { MapPin, Plus, X, MapTrifold, SpinnerGap, Check } from '@phosphor-icons/react'
 import { Button } from './ui/button'
-import { Badge } from './ui/badge'
-import { myZipCodes } from '@/lib/mockData'
+import { lookupZip } from '@/lib/useTerritory'
+import { buildMockStormCard } from '@/lib/mockData'
 import { cn } from '@/lib/utils'
 
-const ZIP_INFO = {
-  '75034': { city: 'Frisco', state: 'TX', recent: 2 },
-  '75023': { city: 'Plano', state: 'TX', recent: 1 },
-  '75078': { city: 'Prosper', state: 'TX', recent: 1 },
-  '75056': { city: 'The Colony', state: 'TX', recent: 0 },
-  '75013': { city: 'Allen', state: 'TX', recent: 0 },
-  '75009': { city: 'Celina', state: 'TX', recent: 0 },
-  '75070': { city: 'McKinney', state: 'TX', recent: 0 },
-  '75068': { city: 'Little Elm', state: 'TX', recent: 0 },
-  '75025': { city: 'Plano', state: 'TX', recent: 0 },
-  '76040': { city: 'Euless', state: 'TX', recent: 0 },
-}
-
-function ZipTag({ zip, info, onRemove }) {
+function ZipTag({ entry, onRemove }) {
   return (
-    <div className="flex items-center justify-between rounded-lg border border-border bg-card p-3.5 group">
+    <div className="flex items-center justify-between rounded border border-border bg-card p-3 group">
       <div className="flex items-center gap-3">
-        <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10">
-          <MapPin className="h-4 w-4 text-primary" />
-        </div>
+        <MapPin className="h-3.5 w-3.5 text-muted-foreground shrink-0" weight="fill" />
         <div>
           <div className="flex items-center gap-2">
-            <span className="text-sm font-semibold text-foreground font-mono">{zip}</span>
-            {info && (
-              <span className="text-xs text-muted-foreground">
-                {info.city}, {info.state}
-              </span>
-            )}
+            <span className="text-sm font-medium text-foreground font-mono">{entry.zip}</span>
+            <span className="text-xs text-muted-foreground">
+              {entry.city}, {entry.state}
+            </span>
           </div>
-          {info?.recent > 0 && (
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-orange-500 animate-pulse" />
-              <span className="text-[11px] text-orange-400">
-                {info.recent} recent storm{info.recent > 1 ? 's' : ''} detected
-              </span>
-            </div>
-          )}
-          {!info?.recent && (
-            <span className="text-[11px] text-muted-foreground">Monitoring — no recent storms</span>
-          )}
+          <span className="text-[11px] text-muted-foreground font-mono">Monitoring</span>
         </div>
       </div>
       <button
-        onClick={() => onRemove(zip)}
-        className="opacity-0 group-hover:opacity-100 transition-opacity flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:text-red-400 hover:bg-red-500/10"
+        onClick={() => onRemove(entry.zip)}
+        className="opacity-0 group-hover:opacity-100 transition-opacity flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-red-400 hover:bg-red-500/10"
       >
         <X className="h-3.5 w-3.5" />
       </button>
@@ -57,162 +31,181 @@ function ZipTag({ zip, info, onRemove }) {
   )
 }
 
-export default function Settings() {
-  const [zips, setZips] = useState(myZipCodes)
+export default function Settings({ territory, addZip, removeZip, addCustomEvent }) {
+  const navigate = useNavigate()
   const [input, setInput] = useState('')
+  const [lookup, setLookup] = useState(null)
+  const [looking, setLooking] = useState(false)
   const [error, setError] = useState('')
-  const [saved, setSaved] = useState(false)
+  const debounceRef = useRef(null)
 
-  const addZip = useCallback(() => {
-    const zip = input.trim()
-    if (!zip) return
-    if (!/^\d{5}$/.test(zip)) {
-      setError('Please enter a valid 5-digit zip code.')
-      return
-    }
-    if (zips.includes(zip)) {
-      setError('This zip code is already in your territory.')
-      return
-    }
-    setZips((prev) => [...prev, zip])
-    setInput('')
+  const handleChange = (e) => {
+    const val = e.target.value.replace(/\D/g, '').slice(0, 5)
+    setInput(val)
+    setLookup(null)
     setError('')
-    setSaved(false)
-  }, [input, zips])
 
-  const removeZip = useCallback((zip) => {
-    setZips((prev) => prev.filter((z) => z !== zip))
-    setSaved(false)
-  }, [])
+    if (val.length === 5) {
+      setLooking(true)
+      clearTimeout(debounceRef.current)
+      debounceRef.current = setTimeout(async () => {
+        const data = await lookupZip(val)
+        setLooking(false)
+        if (data) {
+          setLookup(data)
+        } else {
+          setError('Zip code not found.')
+        }
+      }, 300)
+    } else {
+      setLooking(false)
+    }
+  }
+
+  const handleAdd = useCallback(async () => {
+    if (!input || input.length !== 5) return
+    if (territory.find((t) => t.zip === input)) {
+      setError('Already in territory.')
+      return
+    }
+
+    let entry = lookup
+    if (!entry) {
+      setLooking(true)
+      entry = await lookupZip(input)
+      setLooking(false)
+    }
+
+    if (!entry) {
+      setError('Zip code not found.')
+      return
+    }
+
+    addZip(entry)
+    const mockCard = buildMockStormCard(entry)
+    addCustomEvent(mockCard)
+    setInput('')
+    setLookup(null)
+    setError('')
+    navigate(`/scan/zip-${entry.zip}`, { state: entry })
+  }, [input, lookup, territory, addZip, addCustomEvent, navigate])
+
+  const handleKey = (e) => {
+    if (e.key === 'Enter') handleAdd()
+  }
 
   const handleSave = useCallback(() => {
     setSaved(true)
-    setTimeout(() => setSaved(false), 2500)
+    setTimeout(() => setSaved(false), 2000)
   }, [])
-
-  const handleKeyDown = (e) => {
-    if (e.key === 'Enter') addZip()
-  }
-
-  const recentCount = zips.filter((z) => (ZIP_INFO[z]?.recent || 0) > 0).length
 
   return (
     <div className="h-full overflow-y-auto bg-background">
-      <div className="mx-auto max-w-2xl px-6 py-8">
+      <div className="mx-auto max-w-xl px-6 py-8">
         {/* Header */}
         <div className="mb-8">
-          <div className="flex items-center gap-3 mb-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
-              <Map className="h-5 w-5 text-primary" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold text-foreground">Territory Manager</h1>
-              <p className="text-sm text-muted-foreground">
-                Manage the zip codes StormSight monitors for you.
-              </p>
-            </div>
-          </div>
+          <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest font-mono mb-1">Configuration</p>
+          <h1 className="text-xl font-semibold text-foreground">Territory Manager</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Zip codes Chasr monitors for new storm activity.
+          </p>
         </div>
 
         {/* Stats */}
-        <div className="grid grid-cols-3 gap-3 mb-6">
+        <div className="grid grid-cols-3 gap-2 mb-6">
           {[
-            { label: 'Monitored Zip Codes', value: zips.length, color: 'text-foreground' },
-            { label: 'Active Storm Areas', value: recentCount, color: 'text-orange-400' },
-            { label: 'Total Properties Covered', value: `~${(zips.length * 1200).toLocaleString()}`, color: 'text-foreground' },
-          ].map(({ label, value, color }) => (
-            <div key={label} className="rounded-lg border border-border bg-card p-4 text-center">
-              <p className={cn('text-2xl font-bold', color)}>{value}</p>
-              <p className="text-[11px] text-muted-foreground mt-1">{label}</p>
+            { label: 'Monitored', value: territory.length },
+            { label: 'States covered', value: [...new Set(territory.map(t => t.state))].length || 0 },
+            { label: 'Est. properties', value: `~${(territory.length * 1200).toLocaleString()}` },
+          ].map(({ label, value }) => (
+            <div key={label} className="rounded border border-border bg-card p-3 text-center">
+              <p className="text-xl font-bold text-foreground font-mono">{value}</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5 font-mono">{label}</p>
             </div>
           ))}
         </div>
 
         {/* Add Zip */}
-        <div className="rounded-lg border border-border bg-card p-4 mb-4">
-          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">
+        <div className="rounded border border-border bg-card p-4 mb-4">
+          <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest font-mono mb-3">
             Add Zip Code
           </p>
           <div className="flex gap-2">
             <div className="relative flex-1">
-              <MapPin className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              {looking ? (
+                <SpinnerGap className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground animate-spin" />
+              ) : (
+                <MapPin className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" weight="fill" />
+              )}
               <input
                 type="text"
                 value={input}
-                onChange={(e) => { setInput(e.target.value.replace(/\D/g, '').slice(0, 5)); setError('') }}
-                onKeyDown={handleKeyDown}
+                onChange={handleChange}
+                onKeyDown={handleKey}
                 placeholder="Enter zip code (e.g. 75034)"
                 maxLength={5}
-                className="w-full rounded-md border border-border bg-input py-2.5 pl-9 pr-3 text-sm text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring font-mono"
+                className={cn(
+                  'w-full rounded border bg-input py-2 pl-9 pr-3 text-sm text-foreground placeholder-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring font-mono',
+                  error ? 'border-red-500/50' : 'border-border',
+                )}
               />
             </div>
-            <Button onClick={addZip} disabled={input.length !== 5} className="gap-1.5">
-              <Plus className="h-4 w-4" />
+            <Button
+              onClick={handleAdd}
+              disabled={input.length !== 5 || looking || !!error}
+              className="gap-1.5 h-9"
+            >
+              <Plus className="h-4 w-4" weight="bold" />
               Add
             </Button>
           </div>
-          {error && <p className="text-xs text-red-400 mt-2">{error}</p>}
-          {input.length === 5 && ZIP_INFO[input] && (
-            <p className="text-xs text-primary mt-2">
-              Found: {ZIP_INFO[input].city}, {ZIP_INFO[input].state}
-            </p>
-          )}
+
+          {/* Lookup feedback */}
+          <div className="mt-2 h-4">
+            {lookup && !error && (
+              <p className="text-xs text-foreground/70 font-mono">
+                → {lookup.city}, {lookup.state} &nbsp;
+                <span className="text-muted-foreground">({lookup.lat.toFixed(4)}, {lookup.lng.toFixed(4)})</span>
+              </p>
+            )}
+            {error && <p className="text-xs text-red-400 font-mono">{error}</p>}
+          </div>
         </div>
 
         {/* Zip List */}
-        <div className="space-y-2 mb-6">
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Your Territory ({zips.length} zip codes)
+        <div className="space-y-1.5 mb-6">
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest font-mono">
+              Territory — {territory.length} zip codes
             </p>
           </div>
-          {zips.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border py-12 text-center">
-              <MapPin className="h-10 w-10 text-muted-foreground/30" />
+          {territory.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 rounded border border-dashed border-border py-12 text-center">
+              <MapTrifold className="h-8 w-8 text-muted-foreground/20" weight="fill" />
               <div>
                 <p className="text-sm font-medium text-foreground">No territory defined</p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  Add zip codes above to start receiving storm alerts.
-                </p>
+                <p className="text-xs text-muted-foreground mt-1">Add zip codes to receive storm alerts.</p>
               </div>
             </div>
           ) : (
-            zips.map((zip) => (
-              <ZipTag
-                key={zip}
-                zip={zip}
-                info={ZIP_INFO[zip]}
-                onRemove={removeZip}
-              />
+            territory.map((entry) => (
+              <ZipTag key={entry.zip} entry={entry} onRemove={removeZip} />
             ))
           )}
         </div>
 
-        {/* Save */}
-        <div className="flex items-center justify-between rounded-lg border border-border bg-card/50 p-4">
+        {/* Save confirmation */}
+        <div className="flex items-center justify-between rounded border border-border bg-card p-4">
           <div>
-            <p className="text-sm font-medium text-foreground">Save Territory</p>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              The notification system will monitor these {zips.length} zip codes.
+            <p className="text-sm font-medium text-foreground">Territory saved automatically</p>
+            <p className="text-xs text-muted-foreground mt-0.5 font-mono">
+              Changes persist in local storage · {territory.length} zip code{territory.length !== 1 ? 's' : ''} monitored
             </p>
           </div>
-          <Button
-            onClick={handleSave}
-            variant={saved ? 'secondary' : 'default'}
-            className={cn('gap-2 min-w-[100px]', saved && 'text-green-400')}
-          >
-            {saved ? (
-              <>
-                <span className="text-green-400">✓</span>
-                Saved
-              </>
-            ) : (
-              <>
-                <Save className="h-4 w-4" />
-                Save
-              </>
-            )}
-          </Button>
+          <div className="flex items-center gap-1.5 text-xs text-green-400 font-mono">
+            <Check className="h-3.5 w-3.5" weight="bold" />
+            Synced
+          </div>
         </div>
       </div>
     </div>

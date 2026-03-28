@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { useTerritory } from './lib/useTerritory'
 import Layout from './components/Layout'
 import Dashboard from './components/Dashboard'
 import ScanResults from './components/ScanResults'
@@ -8,18 +9,29 @@ import Settings from './components/Settings'
 
 export default function App() {
   const [routeItems, setRouteItems] = useState([])
+  const [customEvents, setCustomEvents] = useState([])
+  const { territory, addZip, removeZip } = useTerritory()
+
+  const addCustomEvent = (event) => {
+    setCustomEvents((prev) => {
+      if (prev.find((e) => e.id === event.id)) return prev
+      return [event, ...prev]
+    })
+  }
 
   return (
     <BrowserRouter>
       <Layout routeCount={routeItems.length}>
         <Routes>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={<Dashboard territory={territory} customEvents={customEvents} />} />
           <Route
             path="/scan/:stormId"
             element={
               <ScanResults
                 routeItems={routeItems}
                 setRouteItems={setRouteItems}
+                territory={territory}
+                addZip={addZip}
               />
             }
           />
@@ -32,7 +44,17 @@ export default function App() {
               />
             }
           />
-          <Route path="/settings" element={<Settings />} />
+          <Route
+            path="/settings"
+            element={
+              <Settings
+                territory={territory}
+                addZip={addZip}
+                removeZip={removeZip}
+                addCustomEvent={addCustomEvent}
+              />
+            }
+          />
         </Routes>
       </Layout>
     </BrowserRouter>

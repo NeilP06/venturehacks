@@ -285,6 +285,66 @@ export const scanProperties = [
 
 export const myZipCodes = ['75034', '75023', '75078', '75056']
 
+export const ZIP_LOOKUP = {
+  '75034': { city: 'Frisco', state: 'TX', lat: 33.1507, lng: -96.8236 },
+  '75023': { city: 'Plano', state: 'TX', lat: 33.0198, lng: -96.6989 },
+  '75078': { city: 'Prosper', state: 'TX', lat: 33.2362, lng: -96.8005 },
+  '75056': { city: 'The Colony', state: 'TX', lat: 33.0898, lng: -96.8892 },
+  '75013': { city: 'Allen', state: 'TX', lat: 33.1032, lng: -96.6705 },
+  '75009': { city: 'Celina', state: 'TX', lat: 33.3237, lng: -96.7841 },
+  '75070': { city: 'McKinney', state: 'TX', lat: 33.1972, lng: -96.6397 },
+  '75068': { city: 'Little Elm', state: 'TX', lat: 33.1621, lng: -96.9375 },
+  '75025': { city: 'Plano', state: 'TX', lat: 33.0637, lng: -96.7496 },
+  '76040': { city: 'Euless', state: 'TX', lat: 32.8371, lng: -97.0819 },
+  '75001': { city: 'Addison', state: 'TX', lat: 32.9618, lng: -96.8289 },
+  '75006': { city: 'Carrollton', state: 'TX', lat: 32.9537, lng: -96.8903 },
+  '75019': { city: 'Coppell', state: 'TX', lat: 32.9543, lng: -97.0150 },
+  '75038': { city: 'Irving', state: 'TX', lat: 32.8579, lng: -96.9498 },
+  '75080': { city: 'Richardson', state: 'TX', lat: 32.9483, lng: -96.7298 },
+}
+
+export function buildZipStorm(zip) {
+  const info = ZIP_LOOKUP[zip] || { city: zip, state: '??', lat: 39.5, lng: -98.35 }
+  return {
+    id: `zip-${zip}`,
+    city: info.city,
+    state: info.state,
+    zip,
+    lat: info.lat,
+    lng: info.lng,
+    hailSize: 1.75,
+    propertiesAffected: Math.floor(Math.random() * 800) + 200,
+    radius: 2.4,
+    severity: 'heavy',
+    hoursAgo: 3,
+    date: new Date().toISOString(),
+    inTerritory: myZipCodes.includes(zip),
+  }
+}
+
+const HAIL_SIZES = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0]
+const SEVERITIES = ['light', 'moderate', 'heavy', 'severe']
+
+export function buildMockStormCard(zipEntry) {
+  const hailSize = HAIL_SIZES[Math.floor(Math.random() * HAIL_SIZES.length)]
+  const severity = hailSize >= 2 ? 'severe' : hailSize >= 1.5 ? 'heavy' : hailSize >= 1 ? 'moderate' : 'light'
+  return {
+    id: `custom-${zipEntry.zip}`,
+    city: zipEntry.city,
+    state: zipEntry.state,
+    zip: zipEntry.zip,
+    lat: zipEntry.lat ?? 39.5,
+    lng: zipEntry.lng ?? -98.35,
+    hailSize,
+    propertiesAffected: Math.floor(Math.random() * 900 + 150),
+    radius: parseFloat((Math.random() * 3 + 1).toFixed(1)),
+    severity,
+    hoursAgo: Math.floor(Math.random() * 5 + 1),
+    date: new Date().toISOString(),
+    inTerritory: true,
+  }
+}
+
 export const newStormNotification = {
   id: 'notif-001',
   city: 'Little Elm',
