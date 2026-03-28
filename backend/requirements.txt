@@ -6,3 +6,4 @@ pydantic==2.5.0
 httpx==0.25.1
 cors==1.0.1
 requests==2.31.0
+duckdb==1.2.2
