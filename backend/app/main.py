@@ -1,8 +1,10 @@
 from fastapi import FastAPI, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 from pydantic import BaseModel
 from typing import Optional, List
+from pathlib import Path
 import os
 import logging
 
@@ -57,7 +59,7 @@ class SatelliteGridRequest(BaseModel):
 class ScanRequest(BaseModel):
     """Full pipeline: location -> buildings -> satellite images -> addresses -> VLM roof analysis."""
     location: str          # zip, street, neighborhood, city
-    limit: Optional[int] = 50
+    limit: Optional[int] = 3
     buffer: Optional[float] = 0.003
     zoom: Optional[int] = 20
     analyze_roofs: Optional[bool] = True
@@ -72,6 +74,11 @@ async def root():
 @app.get("/health")
 async def health_check():
     return {"status": "healthy"}
+
+# Serve downloaded satellite images as static files
+_imagery_dir = Path(__file__).resolve().parent.parent / "downloaded_imagery"
+_imagery_dir.mkdir(parents=True, exist_ok=True)
+app.mount("/imagery", StaticFiles(directory=str(_imagery_dir)), name="imagery")
 
 # ============ Satellite Imagery Endpoints ============
 
@@ -294,18 +301,31 @@ async def scan_location(request: ScanRequest):
     6. Return combined results with bounding rectangle
     """
     try:
+        import time
+
         # Step 1: Location -> bounding box
-        logger.info("Scan started for: %s", request.location)
+        logger.info("━━━ SCAN START: '%s' (limit=%d, roofs=%s) ━━━",
+                     request.location, request.limit, request.analyze_roofs)
+        t0 = time.time()
+
+        logger.info("[1/5] Geocoding '%s' → bounding box...", request.location)
         min_lon, min_lat, max_lon, max_lat = buildings.location_to_bbox(
             request.location, buffer_deg=request.buffer
         )
+        logger.info("[1/5] Bbox ready in %.1fs — lon [%.4f, %.4f] lat [%.4f, %.4f]",
+                     time.time() - t0, min_lon, max_lon, min_lat, max_lat)
 
         # Step 2: Query Overture Maps for buildings
+        t1 = time.time()
+        logger.info("[2/5] Querying Overture Maps for up to %d buildings...", request.limit)
         building_list = buildings.get_buildings(
             min_lon, min_lat, max_lon, max_lat, limit=request.limit
         )
+        logger.info("[2/5] Overture returned %d buildings in %.1fs",
+                     len(building_list), time.time() - t1)
 
         if not building_list:
+            logger.info("━━━ SCAN DONE: no buildings found (%.1fs total) ━━━", time.time() - t0)
             return {
                 "success": True,
                 "location": request.location,
@@ -320,7 +340,8 @@ async def scan_location(request: ScanRequest):
 
         # Steps 3-5: For each building, fetch image + address + VLM analysis
         results = []
-        for bldg in building_list:
+        total = len(building_list)
+        for i, bldg in enumerate(building_list, 1):
             entry = {
                 "id": bldg["id"],
                 "lat": bldg["lat"],
@@ -335,6 +356,8 @@ async def scan_location(request: ScanRequest):
             center = f"{bldg['lat']},{bldg['lon']}"
 
             # Step 3: Download satellite image
+            t_img = time.time()
+            logger.info("[3/5] Building %d/%d — downloading satellite image at %s...", i, total, center)
             img_result = imagery.download_satellite_image(
                 center=center,
                 zoom=request.zoom,
@@ -342,17 +365,32 @@ async def scan_location(request: ScanRequest):
             )
             if img_result.get("success"):
                 entry["satellite_image"] = img_result["filename"]
+                logger.info("[3/5] Building %d/%d — image saved: %s (%.1fs)",
+                             i, total, img_result["filename"], time.time() - t_img)
 
                 # Step 4: Reverse geocode
+                t_geo = time.time()
+                logger.info("[4/5] Building %d/%d — reverse geocoding...", i, total)
                 geo = imagery.reverse_geocode(bldg["lat"], bldg["lon"])
                 if geo and geo.get("success"):
                     entry["address"] = geo["street_address"]
+                    logger.info("[4/5] Building %d/%d — address: %s (%.1fs)",
+                                 i, total, geo["street_address"][:60], time.time() - t_geo)
+                else:
+                    logger.warning("[4/5] Building %d/%d — geocode failed", i, total)
 
                 # Step 5: VLM roof analysis
                 if request.analyze_roofs:
+                    t_vlm = time.time()
+                    logger.info("[5/5] Building %d/%d — analyzing roof via Moondream...", i, total)
                     analysis = roof_analyzer.analyze_roof(img_result["filepath"])
+                    cond = analysis.get("primary_roof", {}).get("condition", "?")
+                    logger.info("[5/5] Building %d/%d — roof condition: %s (%.1fs)",
+                                 i, total, cond, time.time() - t_vlm)
                     entry["roof_analysis"] = analysis
             else:
+                logger.error("[3/5] Building %d/%d — image download FAILED: %s",
+                              i, total, img_result.get("error"))
                 entry["satellite_image_error"] = img_result.get("error")
 
             results.append(entry)
@@ -363,6 +401,10 @@ async def scan_location(request: ScanRequest):
         for r in analyzed:
             cond = r["roof_analysis"].get("primary_roof", {}).get("condition", "unknown")
             conditions[cond] = conditions.get(cond, 0) + 1
+
+        logger.info("━━━ SCAN DONE: '%s' — %d buildings, %d analyzed, %.1fs total ━━━",
+                     request.location, len(building_list), len(analyzed), time.time() - t0)
+        logger.info("    Conditions: %s", conditions)
 
         return {
             "success": True,

@@ -1,10 +1,13 @@
 """
 buildings.py — Query Overture Maps for residential building centroids.
 
-Refactored from get_buildings.py into an importable module for the FastAPI pipeline.
+Persistent DuckDB connection (extensions loaded once) + result caching
+so repeated queries for the same location are instant.
 """
 
 import logging
+import hashlib
+import json
 from typing import List, Dict, Tuple
 
 import requests
@@ -17,23 +20,39 @@ OVERTURE_PARQUET_URL = (
     "/theme=buildings/type=building/*.parquet"
 )
 
+# ── Persistent DuckDB connection ────────────────────────────────────
+# Extensions are installed/loaded once at import time, not per query.
+_conn = duckdb.connect()
+_conn.execute("INSTALL spatial; LOAD spatial;")
+_conn.execute("INSTALL httpfs; LOAD httpfs;")
+_conn.execute("SET s3_region='us-west-2';")
+logger.info("DuckDB connection initialized with spatial + httpfs extensions")
+
+# ── Caches ──────────────────────────────────────────────────────────
+_bbox_cache: Dict[str, Tuple[float, float, float, float]] = {}   # location -> bbox
+_building_cache: Dict[str, List[Dict]] = {}                       # cache_key -> buildings
+
+
+def _building_cache_key(min_lon, min_lat, max_lon, max_lat, limit) -> str:
+    raw = f"{min_lon:.6f},{min_lat:.6f},{max_lon:.6f},{max_lat:.6f},{limit}"
+    return hashlib.md5(raw.encode()).hexdigest()
+
 
 def location_to_bbox(
     location: str, buffer_deg: float = 0.003
 ) -> Tuple[float, float, float, float]:
     """
-    Geocode a location string to a bounding box via Nominatim.
-
-    Args:
-        location: Zip code, neighborhood, street, or city name.
-        buffer_deg: Padding in degrees (~0.003 = 300 m).
-
-    Returns:
-        (min_lon, min_lat, max_lon, max_lat)
+    Geocode a location string to a bounding box via Nominatim (US only).
+    Results are cached in memory.
     """
+    cache_key = f"{location.strip().lower()}|{buffer_deg}"
+    if cache_key in _bbox_cache:
+        logger.info("Bbox cache hit for '%s'", location)
+        return _bbox_cache[cache_key]
+
     res = requests.get(
         "https://nominatim.openstreetmap.org/search",
-        params={"q": location, "format": "json"},
+        params={"q": location, "format": "json", "countrycodes": "us"},
         headers={"User-Agent": "Chasr/1.0"},
         timeout=10,
     ).json()
@@ -47,11 +66,14 @@ def location_to_bbox(
     min_lon = float(bbox[2]) - buffer_deg
     max_lon = float(bbox[3]) + buffer_deg
 
+    result = (min_lon, min_lat, max_lon, max_lat)
+    _bbox_cache[cache_key] = result
+
     logger.info(
         "Bounding box for '%s': %s,%s -> %s,%s",
         location, min_lon, min_lat, max_lon, max_lat,
     )
-    return min_lon, min_lat, max_lon, max_lat
+    return result
 
 
 def get_buildings(
@@ -59,21 +81,21 @@ def get_buildings(
     min_lat: float,
     max_lon: float,
     max_lat: float,
-    limit: int = 50,
+    limit: int = 3,
 ) -> List[Dict]:
     """
     Query Overture Maps S3 parquet for residential buildings inside a bbox.
-
-    Returns list of dicts with keys: id, lon, lat, subtype, area_sqm.
+    Results are cached so the same bbox+limit returns instantly on repeat calls.
     """
+    key = _building_cache_key(min_lon, min_lat, max_lon, max_lat, limit)
+    if key in _building_cache:
+        cached = _building_cache[key]
+        logger.info("Building cache hit (%d buildings)", len(cached))
+        return cached
+
     logger.info("Querying Overture Maps for buildings (limit %d)...", limit)
 
-    conn = duckdb.connect()
-    conn.execute("INSTALL spatial; LOAD spatial;")
-    conn.execute("INSTALL httpfs; LOAD httpfs;")
-    conn.execute("SET s3_region='us-west-2';")
-
-    rows = conn.execute(
+    rows = _conn.execute(
         f"""
         SELECT
             id,
@@ -100,8 +122,6 @@ def get_buildings(
         """
     ).fetchall()
 
-    conn.close()
-
     buildings = [
         {
             "id": r[0],
@@ -114,7 +134,8 @@ def get_buildings(
         if r[1] is not None and r[2] is not None
     ]
 
-    logger.info("Found %d residential buildings", len(buildings))
+    _building_cache[key] = buildings
+    logger.info("Found %d residential buildings (cached)", len(buildings))
     return buildings
 
 

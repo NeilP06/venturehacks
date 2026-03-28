@@ -10,13 +10,14 @@ import { Checkbox } from './ui/checkbox'
 import { Select, SelectItem } from './ui/select'
 import { Sheet, SheetHeader, SheetTitle, SheetContent } from './ui/sheet'
 import { stormEvents, scanProperties, buildZipStorm } from '@/lib/mockData'
+import { scanLocation, buildingToProperty } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 const SCAN_STAGES = [
-  { label: 'Fetching properties', duration: 900 },
-  { label: 'Pulling imagery', duration: 1100 },
-  { label: 'Analyzing rooftops', duration: 1400 },
-  { label: 'Scoring damage', duration: 800 },
+  { label: 'Locating buildings', duration: 4000 },
+  { label: 'Pulling satellite imagery', duration: 6000 },
+  { label: 'Analyzing rooftops', duration: 8000 },
+  { label: 'Scoring conditions', duration: 2000 },
 ]
 
 function ScoreBar({ score }) {
@@ -27,7 +28,7 @@ function ScoreBar({ score }) {
 
   return (
     <div className="flex items-center gap-2 min-w-[100px]">
-      <Badge variant={badgeVariant} className="font-mono tabular-nums w-10 justify-center">
+      <Badge variant={badgeVariant} className="font-['IBM_Plex_Mono'] tabular-nums w-10 justify-center">
         {score}
       </Badge>
       <div className="flex-1 h-1 rounded-full bg-secondary">
@@ -40,32 +41,31 @@ function ScoreBar({ score }) {
 function ClaimBadge({ rec }) {
   if (rec === 'strong')
     return (
-      <Badge variant="strong" className="gap-1 font-mono">
+      <Badge variant="strong" className="gap-1">
         <CheckCircle className="h-3 w-3" weight="fill" />
-        Strong
+        Damaged
       </Badge>
     )
   if (rec === 'possible')
     return (
-      <Badge variant="possible" className="gap-1 font-mono">
+      <Badge variant="possible" className="gap-1">
         <Warning className="h-3 w-3" weight="fill" />
-        Possible
+        Fair
       </Badge>
     )
   return (
-    <Badge variant="unlikely" className="gap-1 font-mono">
-      <XCircle className="h-3 w-3" weight="fill" />
-      Unlikely
+    <Badge variant="unlikely" className="gap-1">
+      <CheckCircle className="h-3 w-3" weight="fill" />
+      Good
     </Badge>
   )
 }
 
-function LoadingScreen({ stormName }) {
+function LoadingScreen({ locationName }) {
   const [stageIdx, setStageIdx] = useState(0)
   const [progress, setProgress] = useState(0)
 
   useEffect(() => {
-    let elapsed = 0
     const total = SCAN_STAGES.reduce((s, st) => s + st.duration, 0)
     const intervals = []
 
@@ -74,10 +74,12 @@ function LoadingScreen({ stormName }) {
       intervals.push(setTimeout(() => setStageIdx(idx), delay))
     })
 
+    // Progress ticks — but never reaches 100% (actual completion drives that)
+    let elapsed = 0
     const tick = setInterval(() => {
-      elapsed += 50
-      setProgress(Math.min(98, (elapsed / total) * 100))
-    }, 50)
+      elapsed += 100
+      setProgress(Math.min(92, (elapsed / total) * 100))
+    }, 100)
 
     return () => {
       intervals.forEach(clearTimeout)
@@ -89,17 +91,17 @@ function LoadingScreen({ stormName }) {
     <div className="flex h-full items-center justify-center bg-background">
       <div className="w-72 space-y-5">
         <div className="space-y-1">
-          <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest font-mono">
+          <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-widest font-['IBM_Plex_Mono']">
             Scanning
           </p>
-          <p className="text-base font-semibold text-foreground">{stormName}</p>
+          <p className="text-base font-medium text-foreground">{locationName}</p>
         </div>
         <Progress value={progress} />
         <div className="space-y-2">
           {SCAN_STAGES.map((stage, i) => (
             <div key={i} className="flex items-center gap-2.5">
               <span className={cn(
-                'flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-mono font-bold',
+                "flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-['IBM_Plex_Mono'] font-medium",
                 i < stageIdx ? 'text-foreground' : i === stageIdx ? 'text-foreground animate-pulse' : 'text-muted-foreground/30'
               )}>
                 {i < stageIdx ? '✓' : i === stageIdx ? '●' : '○'}
@@ -125,15 +127,23 @@ function PropertyRow({ prop, isAdded, onAdd, onClick }) {
       className="border-b border-border cursor-pointer hover:bg-accent/30 transition-colors group"
     >
       <td className="py-2.5 pl-4 pr-2">
-        <img
-          src={prop.roofImage}
-          alt="roof"
-          className="h-9 w-14 rounded object-cover border border-border group-hover:border-zinc-500 transition-colors"
-        />
+        {prop.roofImage ? (
+          <img
+            src={prop.roofImage}
+            alt="roof"
+            className="h-9 w-14 rounded object-cover border border-border group-hover:border-zinc-500 transition-colors"
+          />
+        ) : (
+          <div className="h-9 w-14 rounded bg-secondary border border-border flex items-center justify-center">
+            <span className="text-[9px] text-muted-foreground">N/A</span>
+          </div>
+        )}
       </td>
       <td className="px-3 py-2.5">
         <p className="text-sm font-medium text-foreground">{prop.address}</p>
-        <p className="text-[11px] text-muted-foreground font-mono">{prop.city}, {prop.state} {prop.zip}</p>
+        <p className="text-[11px] text-muted-foreground font-['IBM_Plex_Mono']">
+          {prop.lat?.toFixed(4)}, {prop.lng?.toFixed(4)}
+        </p>
       </td>
       <td className="px-3 py-2.5">
         <ScoreBar score={prop.damageScore} />
@@ -162,7 +172,7 @@ function PropertyRow({ prop, isAdded, onAdd, onClick }) {
           ) : (
             <>
               <Plus className="h-3 w-3" weight="bold" />
-              Add
+              Route
             </>
           )}
         </Button>
@@ -171,50 +181,75 @@ function PropertyRow({ prop, isAdded, onAdd, onClick }) {
   )
 }
 
-function SkeletonRow() {
-  return (
-    <tr className="border-b border-border">
-      <td className="py-2.5 pl-4 pr-2"><Skeleton className="h-9 w-14 rounded" /></td>
-      <td className="px-3 py-2.5"><Skeleton className="h-4 w-36 mb-1" /><Skeleton className="h-3 w-20" /></td>
-      <td className="px-3 py-2.5"><Skeleton className="h-5 w-24 rounded" /></td>
-      <td className="px-3 py-2.5"><Skeleton className="h-3 w-48" /></td>
-      <td className="px-3 py-2.5"><Skeleton className="h-5 w-20 rounded" /></td>
-      <td className="py-2.5 pr-4 pl-2"><Skeleton className="h-7 w-16 rounded" /></td>
-    </tr>
-  )
-}
-
-export default function ScanResults({ routeItems, setRouteItems, territory = [], addZip }) {
+export default function ScanResults({ routeItems, setRouteItems, territory = [], addZip, scanData, setScanData }) {
   const { stormId } = useParams()
   const navigate = useNavigate()
   const { state: routerState } = useLocation()
-  const isZipScan = stormId?.startsWith('zip-')
+
+  const isLiveScan = stormId === 'live'
+  const liveLocation = routerState?.location || ''
+
+  // For legacy mock storm scans
+  const isZipScan = !isLiveScan && stormId?.startsWith('zip-')
   const zip = isZipScan ? stormId.replace('zip-', '') : null
   const storm = isZipScan
     ? { ...buildZipStorm(zip), ...(routerState || {}) }
-    : stormEvents.find((s) => s.id === stormId) || stormEvents[0]
+    : (!isLiveScan ? (stormEvents.find((s) => s.id === stormId) || stormEvents[0]) : null)
 
   const [loading, setLoading] = useState(true)
   const [properties, setProperties] = useState([])
+  const [scanMeta, setScanMeta] = useState(null)
+  const [scanError, setScanError] = useState(null)
   const [minScore, setMinScore] = useState([0])
-  const [claimTypes, setClaimTypes] = useState({ hail: true, wind: true, combo: true })
   const [sortBy, setSortBy] = useState('score')
   const [selectedProp, setSelectedProp] = useState(null)
 
+  // Live scan: call the backend
   useEffect(() => {
+    if (!isLiveScan) return
+    if (!liveLocation) {
+      setScanError('No location provided')
+      setLoading(false)
+      return
+    }
+
+    let cancelled = false
     setLoading(true)
-    setProperties([])
-    const total = SCAN_STAGES.reduce((s, st) => s + st.duration, 0) + 200
+    setScanError(null)
+
+    scanLocation(liveLocation, { limit: 3 })
+      .then((data) => {
+        if (cancelled) return
+        if (!data.success) {
+          setScanError(data.error || 'Scan failed')
+          setLoading(false)
+          return
+        }
+        setScanMeta(data)
+        const props = (data.buildings || []).map(buildingToProperty)
+        setProperties(props)
+        if (setScanData) setScanData(data)
+        setLoading(false)
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setScanError(err.message)
+        setLoading(false)
+      })
+
+    return () => { cancelled = true }
+  }, [isLiveScan, liveLocation])
+
+  // Mock scan for legacy storm events
+  useEffect(() => {
+    if (isLiveScan) return
+    setLoading(true)
     const t = setTimeout(() => {
       setProperties(scanProperties)
       setLoading(false)
-    }, total)
+    }, 4200)
     return () => clearTimeout(t)
-  }, [stormId])
-
-  const toggleClaim = useCallback((type) => {
-    setClaimTypes((prev) => ({ ...prev, [type]: !prev[type] }))
-  }, [])
+  }, [stormId, isLiveScan])
 
   const addToRoute = useCallback((prop) => {
     setRouteItems((prev) => {
@@ -226,32 +261,38 @@ export default function ScanResults({ routeItems, setRouteItems, territory = [],
 
   const filtered = properties
     .filter((p) => p.damageScore >= minScore[0])
-    .filter((p) => {
-      const t = p.claimType.toLowerCase()
-      if (t.includes('hail') && t.includes('wind')) return claimTypes.combo
-      if (t.includes('hail')) return claimTypes.hail
-      if (t.includes('wind')) return claimTypes.wind
-      return true
-    })
     .sort((a, b) => {
       if (sortBy === 'score') return b.damageScore - a.damageScore
       if (sortBy === 'address') return a.address.localeCompare(b.address)
-      if (sortBy === 'claim') {
+      if (sortBy === 'condition') {
         const order = { strong: 0, possible: 1, unlikely: 2 }
-        return order[a.claimRec] - order[b.claimRec]
+        return (order[a.claimRec] ?? 1) - (order[b.claimRec] ?? 1)
       }
       return 0
     })
 
   const isAdded = (prop) => routeItems.some((r) => r.id === prop.id)
 
+  const displayName = isLiveScan ? liveLocation : `${storm?.city}, ${storm?.state}`
+
   return (
     <div className="flex h-full flex-col bg-background">
-      {loading && <LoadingScreen stormName={`${storm?.city}, ${storm?.state}`} />}
+      {loading && <LoadingScreen locationName={displayName} />}
 
-      {!loading && (
+      {!loading && scanError && (
+        <div className="flex h-full items-center justify-center">
+          <div className="text-center space-y-3">
+            <p className="text-sm text-red-400">{scanError}</p>
+            <Button variant="outline" onClick={() => navigate('/settings')}>
+              Try Again
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {!loading && !scanError && (
         <>
-          {/* Sticky Storm Summary Bar */}
+          {/* Summary Bar */}
           <div className="shrink-0 border-b border-border bg-card/90 backdrop-blur-sm px-5 py-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-4">
@@ -264,74 +305,68 @@ export default function ScanResults({ routeItems, setRouteItems, territory = [],
                 </button>
                 <div className="h-4 w-px bg-border" />
                 <div className="flex items-center gap-2.5">
-                  <div>
-                    <p className="text-sm font-semibold text-foreground">
-                      {storm?.city}, {storm?.state} <span className="font-mono text-muted-foreground">{storm?.zip}</span>
-                    </p>
-                    <p className="text-[11px] text-muted-foreground font-mono">
-                      {new Date(storm?.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                    </p>
-                  </div>
-                  <Badge variant="orange" className="font-mono tabular-nums">
-                    {storm?.hailSize}&quot;
-                  </Badge>
-                  <Badge variant="secondary" className="font-mono">
-                    {storm?.propertiesAffected?.toLocaleString()} props
-                  </Badge>
-                  <Badge variant="secondary" className="font-mono">
-                    {storm?.radius}mi
-                  </Badge>
-                  {(() => {
-                    const isSaved = territory.some((t) => t.zip === storm?.zip)
-                    return (
-                      <button
-                        onClick={() => {
-                          if (!isSaved && addZip && storm?.zip) {
-                            addZip({
-                              zip: storm.zip,
-                              city: storm.city,
-                              state: storm.state,
-                              lat: storm.lat,
-                              lng: storm.lng,
-                            })
-                          }
-                        }}
-                        disabled={isSaved}
-                        className={`flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-mono transition-colors ${
-                          isSaved
-                            ? 'border-green-500/30 bg-green-500/10 text-green-400 cursor-default'
-                            : 'border-border text-muted-foreground hover:border-foreground/40 hover:text-foreground cursor-pointer'
-                        }`}
-                      >
-                        <BookmarkSimple className="h-3 w-3" weight={isSaved ? 'fill' : 'regular'} />
-                        {isSaved ? 'Saved to territory' : 'Save to territory'}
-                      </button>
-                    )
-                  })()}
+                  <p className="text-sm font-medium text-foreground">{displayName}</p>
+                  {scanMeta && (
+                    <>
+                      <Badge variant="secondary" className="font-['IBM_Plex_Mono']">
+                        {scanMeta.buildings_found} buildings
+                      </Badge>
+                      <Badge variant="secondary" className="font-['IBM_Plex_Mono']">
+                        {scanMeta.buildings_analyzed} analyzed
+                      </Badge>
+                    </>
+                  )}
+                  {!isLiveScan && storm && (
+                    <>
+                      <Badge variant="orange" className="font-['IBM_Plex_Mono'] tabular-nums">
+                        {storm.hailSize}&quot;
+                      </Badge>
+                      <Badge variant="secondary" className="font-['IBM_Plex_Mono']">
+                        {storm.propertiesAffected?.toLocaleString()} props
+                      </Badge>
+                    </>
+                  )}
                 </div>
               </div>
               <div className="flex items-center gap-3">
-                <span className="text-[11px] text-muted-foreground font-mono">
+                <span className="text-[11px] text-muted-foreground font-['IBM_Plex_Mono']">
                   {filtered.length} results
                 </span>
                 {routeItems.length > 0 && (
                   <Button size="sm" onClick={() => navigate('/route')} className="gap-2 h-7 text-xs">
                     <Path className="h-3.5 w-3.5" weight="bold" />
                     Route
-                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary-foreground/20 text-[10px] font-bold font-mono">
+                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary-foreground/20 text-[10px] font-medium font-['IBM_Plex_Mono']">
                       {routeItems.length}
                     </span>
                   </Button>
                 )}
               </div>
             </div>
+
+            {/* Condition summary for live scans */}
+            {scanMeta?.condition_summary && (
+              <div className="flex gap-3 mt-2">
+                {Object.entries(scanMeta.condition_summary).map(([cond, count]) => (
+                  <span key={cond} className="text-[11px] text-muted-foreground">
+                    <span className={cn(
+                      'font-medium font-[\'IBM_Plex_Mono\']',
+                      cond === 'good' && 'text-green-400',
+                      cond === 'fair' && 'text-yellow-400',
+                      cond === 'poor' && 'text-orange-400',
+                      cond === 'damaged' && 'text-red-400',
+                    )}>{count}</span> {cond}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Content Area */}
+          {/* Content */}
           <div className="flex flex-1 overflow-hidden">
             {/* Filter Panel */}
-            <div className="w-52 shrink-0 border-r border-border bg-card overflow-y-auto p-4 space-y-5">
-              <div className="flex items-center gap-2 text-[10px] font-semibold text-muted-foreground uppercase tracking-widest font-mono">
+            <div className="w-48 shrink-0 border-r border-border bg-card overflow-y-auto p-4 space-y-5">
+              <div className="flex items-center gap-2 text-[10px] font-medium text-muted-foreground uppercase tracking-widest font-['IBM_Plex_Mono']">
                 <Funnel className="h-3.5 w-3.5" weight="fill" />
                 Filters
               </div>
@@ -341,32 +376,18 @@ export default function ScanResults({ routeItems, setRouteItems, territory = [],
                 <div className="px-1">
                   <Slider min={0} max={100} step={5} value={minScore} onValueChange={setMinScore} />
                 </div>
-                <div className="flex justify-between text-[10px] text-muted-foreground font-mono">
+                <div className="flex justify-between text-[10px] text-muted-foreground font-['IBM_Plex_Mono']">
                   <span>0</span>
-                  <span className="text-foreground font-semibold">{minScore[0]}+</span>
+                  <span className="text-foreground font-medium">{minScore[0]}+</span>
                   <span>100</span>
                 </div>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-medium text-foreground">Claim Type</label>
-                {[
-                  { key: 'hail', label: 'Hail' },
-                  { key: 'wind', label: 'Wind' },
-                  { key: 'combo', label: 'Hail + Wind' },
-                ].map(({ key, label }) => (
-                  <div key={key} className="flex items-center gap-2">
-                    <Checkbox id={key} checked={claimTypes[key]} onCheckedChange={() => toggleClaim(key)} />
-                    <label htmlFor={key} className="text-xs text-muted-foreground cursor-pointer">{label}</label>
-                  </div>
-                ))}
               </div>
 
               <div className="space-y-2">
                 <label className="text-xs font-medium text-foreground">Sort By</label>
                 <Select value={sortBy} onValueChange={setSortBy}>
                   <SelectItem value="score">Damage Score</SelectItem>
-                  <SelectItem value="claim">Claim Strength</SelectItem>
+                  <SelectItem value="condition">Condition</SelectItem>
                   <SelectItem value="address">Address</SelectItem>
                 </Select>
               </div>
@@ -377,8 +398,8 @@ export default function ScanResults({ routeItems, setRouteItems, territory = [],
               <table className="w-full min-w-[780px]">
                 <thead className="sticky top-0 z-10 bg-card border-b border-border">
                   <tr>
-                    {['Roof', 'Address', 'Score', 'AI Summary', 'Recommendation', 'Action'].map((h) => (
-                      <th key={h} className="py-2.5 px-3 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-widest font-mono first:pl-4 last:pr-4">
+                    {['Roof', 'Address', 'Score', 'Analysis', 'Condition', 'Action'].map((h) => (
+                      <th key={h} className="py-2.5 px-3 text-left text-[10px] font-medium text-muted-foreground uppercase tracking-widest font-['IBM_Plex_Mono'] first:pl-4 last:pr-4">
                         {h}
                       </th>
                     ))}
@@ -397,7 +418,7 @@ export default function ScanResults({ routeItems, setRouteItems, territory = [],
                   {filtered.length === 0 && (
                     <tr>
                       <td colSpan={6} className="py-16 text-center text-sm text-muted-foreground">
-                        No properties match the current filters.
+                        {properties.length === 0 ? 'No buildings found in this area.' : 'No results match the current filters.'}
                       </td>
                     </tr>
                   )}
@@ -414,66 +435,77 @@ export default function ScanResults({ routeItems, setRouteItems, territory = [],
                   <div className="flex items-start justify-between pr-8">
                     <div>
                       <SheetTitle>{selectedProp.address}</SheetTitle>
-                      <p className="text-[11px] text-muted-foreground font-mono mt-1">
-                        {selectedProp.city}, {selectedProp.state} {selectedProp.zip}
+                      <p className="text-[11px] text-muted-foreground font-['IBM_Plex_Mono'] mt-1">
+                        {selectedProp.lat?.toFixed(5)}, {selectedProp.lng?.toFixed(5)}
                       </p>
                     </div>
                     <ScoreBar score={selectedProp.damageScore} />
                   </div>
                   <div className="flex items-center gap-2 mt-3">
                     <ClaimBadge rec={selectedProp.claimRec} />
-                    <Badge variant="secondary" className="font-mono">{selectedProp.claimType}</Badge>
+                    <Badge variant="secondary">{selectedProp.claimType}</Badge>
+                    {selectedProp.roofsDetected > 0 && (
+                      <Badge variant="secondary" className="font-['IBM_Plex_Mono']">
+                        {selectedProp.roofsDetected} roofs
+                      </Badge>
+                    )}
                   </div>
                 </SheetHeader>
 
                 <SheetContent>
-                  <div className="relative w-full">
-                    <img
-                      src={selectedProp.fullImage}
-                      alt="Full roof view"
-                      className="w-full object-cover"
-                      style={{ maxHeight: 260 }}
-                    />
-                    <div className="absolute top-2 left-2 rounded bg-black/70 px-2 py-0.5">
-                      <span className="text-[10px] text-zinc-400 font-mono uppercase tracking-widest">Aerial</span>
+                  {selectedProp.fullImage && (
+                    <div className="relative w-full">
+                      <img
+                        src={selectedProp.fullImage}
+                        alt="Satellite view"
+                        className="w-full object-cover"
+                        style={{ maxHeight: 260 }}
+                      />
+                      <div className="absolute top-2 left-2 rounded bg-black/70 px-2 py-0.5">
+                        <span className="text-[10px] text-zinc-400 font-['IBM_Plex_Mono'] uppercase tracking-widest">Satellite</span>
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   <div className="p-5 space-y-5">
                     <div>
-                      <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest font-mono mb-2">
+                      <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-widest font-['IBM_Plex_Mono'] mb-2">
                         Analysis
                       </p>
                       <p className="text-sm text-foreground leading-relaxed">{selectedProp.aiSummary}</p>
                     </div>
 
-                    <div>
-                      <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest font-mono mb-3">
-                        Identified Damage
-                      </p>
-                      <ul className="space-y-2">
-                        {selectedProp.damages.map((dmg, i) => (
-                          <li key={i} className="flex items-start gap-2.5 text-sm">
-                            <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded bg-zinc-800 text-[10px] font-bold text-zinc-400 font-mono">
-                              {i + 1}
-                            </span>
-                            <span className="text-foreground leading-relaxed">{dmg}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                    {selectedProp.damages?.length > 0 && (
+                      <div>
+                        <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-widest font-['IBM_Plex_Mono'] mb-3">
+                          Damage Indicators
+                        </p>
+                        <ul className="space-y-2">
+                          {selectedProp.damages.map((dmg, i) => (
+                            <li key={i} className="flex items-start gap-2.5 text-sm">
+                              <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded bg-zinc-800 text-[10px] font-medium text-zinc-400 font-['IBM_Plex_Mono']">
+                                {i + 1}
+                              </span>
+                              <span className="text-foreground leading-relaxed">{dmg}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
 
-                    <div className="rounded border border-zinc-700/50 bg-zinc-900/60 p-4">
-                      <div className="flex items-center gap-2 mb-2">
-                        <ShieldCheck className="h-3.5 w-3.5 text-zinc-400" weight="fill" />
-                        <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-widest font-mono">
-                          Storm Correlation
+                    {selectedProp.stormCorrelation && (
+                      <div className="rounded border border-zinc-700/50 bg-zinc-900/60 p-4">
+                        <div className="flex items-center gap-2 mb-2">
+                          <ShieldCheck className="h-3.5 w-3.5 text-zinc-400" weight="fill" />
+                          <p className="text-[10px] font-medium text-zinc-400 uppercase tracking-widest font-['IBM_Plex_Mono']">
+                            Overall Assessment
+                          </p>
+                        </div>
+                        <p className="text-sm text-foreground leading-relaxed">
+                          {selectedProp.stormCorrelation}
                         </p>
                       </div>
-                      <p className="text-sm text-foreground leading-relaxed">
-                        {selectedProp.stormCorrelation}
-                      </p>
-                    </div>
+                    )}
 
                     <Button
                       className="w-full"

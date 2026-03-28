@@ -72,7 +72,7 @@ export default function Layout({ children, routeCount = 0 }) {
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
             <Lightning className="h-4 w-4 text-foreground" weight="fill" />
-            <span className="text-sm font-semibold tracking-tight text-foreground font-['IBM_Plex_Mono']">
+            <span className="text-sm font-medium tracking-tight text-foreground font-['IBM_Plex_Mono']">
               CHASR
             </span>
           </div>
@@ -125,13 +125,6 @@ export default function Layout({ children, routeCount = 0 }) {
           </div>
         </div>
       </header>
-
-      {/* Tagline strip */}
-      <div className="shrink-0 flex items-center justify-center border-b border-border/50 py-1 bg-background">
-        <span className="text-[10px] text-muted-foreground/50 tracking-[0.3em] uppercase">
-          Roofing Intelligence Platform
-        </span>
-      </div>
 
       {/* Page content */}
       <main className="flex-1 overflow-hidden">

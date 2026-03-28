@@ -33,9 +33,9 @@
   }
   body {
     @apply bg-background text-foreground;
-    font-family: 'IBM Plex Mono', 'Courier New', monospace;
+    font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
-    letter-spacing: -0.02em;
+    font-weight: 400;
   }
   html, body, #root {
     height: 100%;

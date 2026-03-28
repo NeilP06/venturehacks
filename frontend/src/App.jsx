@@ -10,6 +10,7 @@ import Settings from './components/Settings'
 export default function App() {
   const [routeItems, setRouteItems] = useState([])
   const [customEvents, setCustomEvents] = useState([])
+  const [scanData, setScanData] = useState(null) // real backend scan results
   const { territory, addZip, removeZip } = useTerritory()
 
   const addCustomEvent = (event) => {
@@ -32,6 +33,8 @@ export default function App() {
                 setRouteItems={setRouteItems}
                 territory={territory}
                 addZip={addZip}
+                scanData={scanData}
+                setScanData={setScanData}
               />
             }
           />
@@ -52,6 +55,7 @@ export default function App() {
                 addZip={addZip}
                 removeZip={removeZip}
                 addCustomEvent={addCustomEvent}
+                setScanData={setScanData}
               />
             }
           />
