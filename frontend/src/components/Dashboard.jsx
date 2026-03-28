@@ -16,34 +16,25 @@ function LocationCard({ entry, isActive, onClick, onScan }) {
     <div
       onClick={onClick}
       className={cn(
-        'rounded border p-3 cursor-pointer transition-all duration-150',
+        'rounded border px-3 py-2.5 cursor-pointer transition-all',
         isActive
           ? 'border-zinc-500 bg-accent'
           : 'border-border bg-card hover:border-zinc-600/50 hover:bg-accent/40',
       )}
     >
-      <div className="flex items-start justify-between gap-2 mb-2">
+      <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <MapPin className="h-3.5 w-3.5 text-muted-foreground shrink-0" weight="fill" />
-          <div>
-            <span className="text-sm font-medium text-foreground">
-              {entry.city}, {entry.state}
-            </span>
-            <p className="text-[11px] text-muted-foreground font-['IBM_Plex_Mono']">{entry.zip}</p>
-          </div>
+          <MapPin className="h-3 w-3 text-muted-foreground" weight="fill" />
+          <span className="text-sm text-foreground">{entry.city}, {entry.state}</span>
+          <span className="text-xs text-muted-foreground font-['IBM_Plex_Mono']">{entry.zip}</span>
         </div>
+        <button
+          onClick={(e) => { e.stopPropagation(); onScan() }}
+          className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+        >
+          Scan <ArrowRight className="inline h-3 w-3" />
+        </button>
       </div>
-
-      <Button
-        size="sm"
-        variant="secondary"
-        className="w-full h-7 text-xs font-medium gap-1.5 border border-border"
-        onClick={(e) => { e.stopPropagation(); onScan() }}
-      >
-        <MagnifyingGlass className="h-3 w-3" weight="bold" />
-        Scan Area
-        <ArrowRight className="h-3 w-3 ml-auto" />
-      </Button>
     </div>
   )
 }
@@ -67,17 +58,14 @@ export default function Dashboard({ territory = [] }) {
     : [33.15, -96.76]
 
   const handleScan = useCallback((entry) => {
-    navigate('/scan/live', { state: { location: `${entry.zip}` } })
+    navigate('/scan/live', { state: { location: entry.zip } })
   }, [navigate])
 
   return (
     <div className="flex h-full">
       {/* Sidebar */}
-      <div className="flex w-[300px] shrink-0 flex-col border-r border-border bg-card">
-        <div className="border-b border-border px-3 py-3">
-          <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-widest font-['IBM_Plex_Mono'] mb-2">
-            Saved Locations
-          </p>
+      <div className="flex w-[280px] shrink-0 flex-col border-r border-border bg-card">
+        <div className="px-3 pt-3 pb-2">
           <div className="relative">
             <MagnifyingGlass className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
             <input
@@ -90,18 +78,13 @@ export default function Dashboard({ territory = [] }) {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5">
+        <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-1">
           {filtered.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
-              <Globe className="h-8 w-8 text-muted-foreground/30" />
-              <div>
-                <p className="text-sm font-medium text-foreground">No saved locations</p>
-                <p className="text-[11px] text-muted-foreground mt-1">
-                  Go to Territory to scan and save locations.
-                </p>
-              </div>
+            <div className="flex flex-col items-center gap-2 py-16 text-center">
+              <Globe className="h-6 w-6 text-muted-foreground/20" />
+              <p className="text-sm text-muted-foreground">No saved locations</p>
               <Button size="sm" variant="outline" onClick={() => navigate('/settings')}>
-                Add Location
+                Add location
               </Button>
             </div>
           ) : (
@@ -130,12 +113,12 @@ export default function Dashboard({ territory = [] }) {
             <CircleMarker
               key={t.zip}
               center={[t.lat, t.lng]}
-              radius={20}
+              radius={18}
               pathOptions={{
-                color: '#71717a',
-                fillColor: activeLoc?.zip === t.zip ? '#a1a1aa' : '#52525b',
-                fillOpacity: activeLoc?.zip === t.zip ? 0.4 : 0.2,
-                weight: activeLoc?.zip === t.zip ? 2 : 1.5,
+                color: '#52525b',
+                fillColor: activeLoc?.zip === t.zip ? '#71717a' : '#3f3f46',
+                fillOpacity: activeLoc?.zip === t.zip ? 0.35 : 0.15,
+                weight: 1.5,
               }}
               eventHandlers={{ click: () => setActiveLoc(t) }}
             >
@@ -145,9 +128,9 @@ export default function Dashboard({ territory = [] }) {
                   <p className="text-xs text-gray-400 font-mono">{t.zip}</p>
                   <button
                     onClick={() => handleScan(t)}
-                    className="mt-2 w-full rounded bg-zinc-700 py-1.5 text-xs font-medium text-white hover:bg-zinc-600 transition-colors"
+                    className="mt-1.5 w-full rounded bg-zinc-700 py-1 text-xs text-white hover:bg-zinc-600 transition-colors"
                   >
-                    Scan This Area
+                    Scan area
                   </button>
                 </div>
               </Popup>

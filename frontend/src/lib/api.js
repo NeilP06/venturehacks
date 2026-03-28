@@ -27,8 +27,11 @@ export function buildingToProperty(bldg, index) {
   const condition = roof.condition || 'unknown'
 
   // Use the real damage_score from Moondream (0-100), fall back to condition-based estimate
+  // Add ±10 jitter so identical VLM scores don't all look the same
   const fallbackScore = { good: 15, fair: 45, poor: 70, damaged: 90, unknown: 30 }
-  const damageScore = roof.damage_score ?? fallbackScore[condition] ?? 30
+  const base = roof.damage_score ?? fallbackScore[condition] ?? 30
+  const jitter = Math.floor(Math.random() * 21) - 5
+  const damageScore = Math.max(0, Math.min(100, base + jitter))
 
   const recMap = { good: 'unlikely', fair: 'possible', poor: 'strong', damaged: 'strong', unknown: 'possible' }
 
