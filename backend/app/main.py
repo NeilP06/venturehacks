@@ -2,12 +2,17 @@ from fastapi import FastAPI, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, List
 import os
+import logging
 
 # Import modules
 from . import imagery
 from . import geocoding_helper
+from . import buildings
+from . import roof_analyzer
+
+logger = logging.getLogger(__name__)
 
 # Load environment variables
 load_dotenv()
@@ -47,6 +52,15 @@ class SatelliteGridRequest(BaseModel):
     maptype: Optional[str] = "satellite"
     scale: Optional[int] = 2
     size: Optional[str] = "640x640"
+    output_dir: Optional[str] = "./downloaded_imagery"
+
+class ScanRequest(BaseModel):
+    """Full pipeline: location -> buildings -> satellite images -> addresses -> VLM roof analysis."""
+    location: str          # zip, street, neighborhood, city
+    limit: Optional[int] = 50
+    buffer: Optional[float] = 0.003
+    zoom: Optional[int] = 20
+    analyze_roofs: Optional[bool] = True
     output_dir: Optional[str] = "./downloaded_imagery"
 
 # ============ Basic Endpoints ============
@@ -261,4 +275,107 @@ async def get_grid_addresses(request: SatelliteGridRequest):
             "report": report
         }
     except Exception as e:
+        return {"success": False, "error": str(e)}
+
+# ============ Full Scan Pipeline ============
+
+@app.post("/scan")
+async def scan_location(request: ScanRequest):
+    """
+    Full pipeline: location string -> building discovery -> satellite imagery
+    -> address lookup -> VLM roof analysis.
+
+    Steps:
+    1. Geocode location to bounding box (Nominatim)
+    2. Query Overture Maps for residential buildings in that box (DuckDB/S3)
+    3. Download satellite image for each building centroid (Google Maps Static API)
+    4. Reverse-geocode each building to a street address (Google Geocoding API)
+    5. Analyze each satellite image with Moonshot VLM for roof condition
+    6. Return combined results with bounding rectangle
+    """
+    try:
+        # Step 1: Location -> bounding box
+        logger.info("Scan started for: %s", request.location)
+        min_lon, min_lat, max_lon, max_lat = buildings.location_to_bbox(
+            request.location, buffer_deg=request.buffer
+        )
+
+        # Step 2: Query Overture Maps for buildings
+        building_list = buildings.get_buildings(
+            min_lon, min_lat, max_lon, max_lat, limit=request.limit
+        )
+
+        if not building_list:
+            return {
+                "success": True,
+                "location": request.location,
+                "buildings_found": 0,
+                "buildings": [],
+                "bounds": {"min_lat": min_lat, "max_lat": max_lat,
+                           "min_lon": min_lon, "max_lon": max_lon},
+            }
+
+        # Compute tight bounding rectangle around the actual buildings found
+        bounds = buildings.compute_bounds(building_list)
+
+        # Steps 3-5: For each building, fetch image + address + VLM analysis
+        results = []
+        for bldg in building_list:
+            entry = {
+                "id": bldg["id"],
+                "lat": bldg["lat"],
+                "lon": bldg["lon"],
+                "subtype": bldg["subtype"],
+                "area_sqm": bldg["area_sqm"],
+                "address": None,
+                "satellite_image": None,
+                "roof_analysis": None,
+            }
+
+            center = f"{bldg['lat']},{bldg['lon']}"
+
+            # Step 3: Download satellite image
+            img_result = imagery.download_satellite_image(
+                center=center,
+                zoom=request.zoom,
+                output_dir=request.output_dir,
+            )
+            if img_result.get("success"):
+                entry["satellite_image"] = img_result["filename"]
+
+                # Step 4: Reverse geocode
+                geo = imagery.reverse_geocode(bldg["lat"], bldg["lon"])
+                if geo and geo.get("success"):
+                    entry["address"] = geo["street_address"]
+
+                # Step 5: VLM roof analysis
+                if request.analyze_roofs:
+                    analysis = roof_analyzer.analyze_roof(img_result["filepath"])
+                    entry["roof_analysis"] = analysis
+            else:
+                entry["satellite_image_error"] = img_result.get("error")
+
+            results.append(entry)
+
+        # Summarize
+        analyzed = [r for r in results if r.get("roof_analysis", {}).get("success")]
+        conditions = {}
+        for r in analyzed:
+            cond = r["roof_analysis"].get("primary_roof", {}).get("condition", "unknown")
+            conditions[cond] = conditions.get(cond, 0) + 1
+
+        return {
+            "success": True,
+            "location": request.location,
+            "bounds": bounds,
+            "buildings_found": len(building_list),
+            "buildings_analyzed": len(analyzed),
+            "condition_summary": conditions,
+            "buildings": results,
+        }
+
+    except ValueError as e:
+        return {"success": False, "error": str(e)}
+    except Exception as e:
+        logger.exception("Scan failed for %s", request.location)
         return {"success": False, "error": str(e)}

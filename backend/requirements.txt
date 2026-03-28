@@ -7,3 +7,5 @@ httpx==0.25.1
 cors==1.0.1
 requests==2.31.0
 duckdb==1.2.2
+moondream==1.1.0
+pillow>=10.0.0
